@@ -57,6 +57,10 @@ class _AppGateState extends State<_AppGate> {
     setState(() => _state = _AuthState.unlocked);
   }
 
+  void _handleDataReset() {
+    setState(() => _state = _AuthState.needsSetup);
+  }
+
   @override
   Widget build(BuildContext context) {
     switch (_state) {
@@ -67,7 +71,7 @@ class _AppGateState extends State<_AppGate> {
       case _AuthState.needsSetup:
         return SetupScreen(onSetupComplete: _unlock);
       case _AuthState.locked:
-        return LockScreen(onUnlocked: _unlock);
+        return LockScreen(onUnlocked: _unlock, onDataReset: _handleDataReset);
       case _AuthState.unlocked:
         return const MainShell();
     }

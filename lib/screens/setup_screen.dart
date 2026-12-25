@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../auth.dart';
 import '../db.dart';
+import '../widgets/recovery_code_step.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key, required this.onSetupComplete});
@@ -15,40 +15,50 @@ class SetupScreen extends StatefulWidget {
 
 class _SetupScreenState extends State<SetupScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _namaController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  final _pinController = TextEditingController();
-  final _confirmPinController = TextEditingController();
 
   bool _hidePassword = true;
   bool _hideConfirmPassword = true;
-  bool _hidePin = true;
-  bool _hideConfirmPin = true;
   bool _isSaving = false;
   String? _errorMessage;
+  String? _pendingRecoveryCode;
 
   @override
   void dispose() {
+    _namaController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
-    _pinController.dispose();
-    _confirmPinController.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  void _proceedToRecoveryCode() {
     FocusScope.of(context).unfocus();
     setState(() => _errorMessage = null);
 
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isSaving = true);
+    setState(() {
+      _pendingRecoveryCode = generateRecoveryCode();
+    });
+  }
+
+  Future<void> _completeSetup() async {
+    final recoveryCode = _pendingRecoveryCode;
+    if (recoveryCode == null) return;
+
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
     try {
       final passwordHash = hashSecret(_passwordController.text);
-      final pinHash = hashSecret(_pinController.text);
+      final recoveryCodeHash = hashSecret(normalizeRecoveryCode(recoveryCode));
       await AppDatabase.instance.insertPengguna(
+        nama: _namaController.text.trim(),
         passwordHash: passwordHash,
-        pinHash: pinHash,
+        recoveryCodeHash: recoveryCodeHash,
       );
       if (!mounted) return;
       widget.onSetupComplete();
@@ -64,10 +74,45 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final pinFormatters = [
-      FilteringTextInputFormatter.digitsOnly,
-      LengthLimitingTextInputFormatter(6),
-    ];
+    final recoveryCode = _pendingRecoveryCode;
+
+    if (recoveryCode != null) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && !_isSaving) {
+            setState(() {
+              _pendingRecoveryCode = null;
+              _errorMessage = null;
+            });
+          }
+        },
+        child: Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: RecoveryCodeStep(
+                  key: ValueKey(recoveryCode),
+                  title: 'Kode Pemulihan',
+                  recoveryCode: recoveryCode,
+                  confirmButtonLabel: 'Selesaikan Setup',
+                  isSaving: _isSaving,
+                  errorMessage: _errorMessage,
+                  onConfirmed: _completeSetup,
+                  onBack: () {
+                    setState(() {
+                      _pendingRecoveryCode = null;
+                      _errorMessage = null;
+                    });
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       body: SafeArea(
@@ -95,13 +140,26 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Buat password aplikasi (min. 6 karakter) dan PIN folder rahasia (6 digit) untuk memulai.',
+                    'Masukkan nama dan password aplikasi (min. 6 karakter) untuk memulai.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 24),
+                  TextFormField(
+                    controller: _namaController,
+                    enabled: !_isSaving,
+                    textCapitalization: TextCapitalization.words,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                    validator: validateNama,
+                  ),
+                  const SizedBox(height: 16),
                   TextFormField(
                     controller: _passwordController,
                     obscureText: _hidePassword,
@@ -129,7 +187,8 @@ class _SetupScreenState extends State<SetupScreen> {
                     controller: _confirmPasswordController,
                     obscureText: _hideConfirmPassword,
                     enabled: !_isSaving,
-                    textInputAction: TextInputAction.next,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _proceedToRecoveryCode(),
                     decoration: InputDecoration(
                       labelText: 'Konfirmasi Password',
                       border: const OutlineInputBorder(),
@@ -157,65 +216,6 @@ class _SetupScreenState extends State<SetupScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 20),
-                  TextFormField(
-                    controller: _pinController,
-                    obscureText: _hidePin,
-                    enabled: !_isSaving,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: pinFormatters,
-                    textInputAction: TextInputAction.next,
-                    decoration: InputDecoration(
-                      labelText: 'PIN (6 digit)',
-                      border: const OutlineInputBorder(),
-                      prefixIcon: const Icon(Icons.pin_outlined),
-                      suffixIcon: IconButton(
-                        onPressed: () {
-                          setState(() => _hidePin = !_hidePin);
-                        },
-                        icon: Icon(
-                          _hidePin
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                        ),
-                      ),
-                    ),
-                    validator: validatePin,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _confirmPinController,
-                    obscureText: _hideConfirmPin,
-                    enabled: !_isSaving,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: pinFormatters,
-                    textInputAction: TextInputAction.done,
-                    onFieldSubmitted: (_) => _submit(),
-                    decoration: InputDecoration(
-                      labelText: 'Konfirmasi PIN',
-                      border: const OutlineInputBorder(),
-                      prefixIcon: const Icon(Icons.pin_outlined),
-                      suffixIcon: IconButton(
-                        onPressed: () {
-                          setState(() => _hideConfirmPin = !_hideConfirmPin);
-                        },
-                        icon: Icon(
-                          _hideConfirmPin
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                        ),
-                      ),
-                    ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Konfirmasi PIN wajib diisi';
-                      }
-                      if (value != _pinController.text) {
-                        return 'Konfirmasi PIN tidak cocok';
-                      }
-                      return null;
-                    },
-                  ),
                   if (_errorMessage != null) ...[
                     const SizedBox(height: 16),
                     Text(
@@ -226,14 +226,8 @@ class _SetupScreenState extends State<SetupScreen> {
                   ],
                   const SizedBox(height: 24),
                   FilledButton(
-                    onPressed: _isSaving ? null : _submit,
-                    child: _isSaving
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Simpan & Lanjutkan'),
+                    onPressed: _isSaving ? null : _proceedToRecoveryCode,
+                    child: const Text('Lanjutkan'),
                   ),
                 ],
               ),

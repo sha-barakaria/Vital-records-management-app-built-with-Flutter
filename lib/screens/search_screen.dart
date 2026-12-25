@@ -101,7 +101,7 @@ class _SearchScreenState extends State<SearchScreen> {
               onChanged: _runSearch,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: 'Cari nama dokumen atau jenis...',
+                hintText: 'Cari nama dokumen, file, jenis, atau kategori...',
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _searchController.text.isNotEmpty
@@ -120,7 +120,8 @@ class _SearchScreenState extends State<SearchScreen> {
             child: !hasQuery
                 ? Center(
                     child: Text(
-                      'Ketik nama dokumen atau jenis untuk mencari.',
+                      'Cari arsip Normal berdasarkan nama, file, jenis, atau kategori.',
+                      textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -136,49 +137,26 @@ class _SearchScreenState extends State<SearchScreen> {
                     itemBuilder: (_, index) {
                       final row = _results[index];
                       final level = row['level_kerahasiaan'] as int;
-                      final isSecret = isSecretLevel(level);
                       final accent = levelAccentColor(level);
+                      final namaFile = row['nama_file'] as String?;
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: ListTile(
                           onTap: () => _openResult(row),
                           leading: Icon(
-                            isSecret
-                                ? Icons.lock_outline
-                                : Icons.description_outlined,
+                            Icons.description_outlined,
                             color: accent,
                           ),
                           title: Text(
                             row['nama_dokumen'] as String,
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          subtitle: isSecret
-                              ? null
-                              : Text('${row['nama_jenis']} • ${row['nama_folder']}'),
-                          trailing: isSecret
-                              ? Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: levelBackgroundColor(level),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: accent.withValues(alpha: 0.4),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    levelLabel(level),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: accent,
-                                    ),
-                                  ),
-                                )
-                              : null,
+                          subtitle: Text(
+                            '${row['nama_kategori']} • ${row['nama_jenis']} • ${row['nama_folder']}'
+                            '${namaFile != null && namaFile.isNotEmpty ? '\nFile: $namaFile' : ''}',
+                          ),
+                          isThreeLine: namaFile != null && namaFile.isNotEmpty,
                         ),
                       );
                     },

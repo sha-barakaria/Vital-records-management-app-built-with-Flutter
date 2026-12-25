@@ -19,6 +19,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   bool _loading = true;
+  String _nama = '';
   int _folderCount = 0;
   int _dokumenCount = 0;
   List<Map<String, Object?>> _expiringDocs = [];
@@ -40,11 +41,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadData() async {
     try {
+      final pengguna = await AppDatabase.instance.getPengguna();
       final counts = await AppDatabase.instance.getCounts();
       final expiring = await AppDatabase.instance.getExpiringNormalDokumen();
       final folders = await AppDatabase.instance.getFoldersWithCount();
       if (!mounted) return;
       setState(() {
+        _nama = (pengguna?['nama'] as String?)?.trim() ?? '';
         _folderCount = counts.folderCount;
         _dokumenCount = counts.dokumenCount;
         _expiringDocs = expiring;
@@ -190,6 +193,15 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                 children: [
+                  if (_nama.isNotEmpty) ...[
+                    Text(
+                      'Halo, $_nama',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Row(
                     children: [
                       Expanded(

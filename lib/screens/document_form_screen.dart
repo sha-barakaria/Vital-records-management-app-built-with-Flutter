@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../widgets/level_style.dart';
 import '../widgets/pin_dialog.dart';
+import 'manage_categories_screen.dart';
+
+const int _addNewSentinel = -1;
 
 class DocumentFormScreen extends StatefulWidget {
   const DocumentFormScreen({
@@ -106,7 +109,34 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
     }
   }
 
+  String? _selectedKategoriName() {
+    for (final row in _kategoriList) {
+      if (row['id_kategori'] == _selectedKategoriId) {
+        return row['nama_kategori'] as String?;
+      }
+    }
+    return null;
+  }
+
   Future<void> _onKategoriChanged(int? kategoriId) async {
+    if (kategoriId == _addNewSentinel) {
+      final newId = await showCategoryFormDialog(context);
+      if (newId == null || !mounted) {
+        setState(() {});
+        return;
+      }
+      final kategori = await AppDatabase.instance.getKategoriList();
+      final jenis = await AppDatabase.instance.getJenisByKategori(newId);
+      if (!mounted) return;
+      setState(() {
+        _kategoriList = kategori;
+        _selectedKategoriId = newId;
+        _selectedJenisId = null;
+        _jenisList = jenis;
+      });
+      return;
+    }
+
     setState(() {
       _selectedKategoriId = kategoriId;
       _selectedJenisId = null;
@@ -116,6 +146,60 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
     final jenis = await AppDatabase.instance.getJenisByKategori(kategoriId);
     if (!mounted) return;
     setState(() => _jenisList = jenis);
+  }
+
+  Future<void> _onJenisChanged(int? jenisId) async {
+    final kategoriId = _selectedKategoriId;
+    if (jenisId == _addNewSentinel) {
+      if (kategoriId == null) return;
+      final newId = await showJenisFormDialog(
+        context,
+        idKategori: kategoriId,
+        namaKategori: _selectedKategoriName(),
+      );
+      if (newId == null || !mounted) {
+        setState(() {});
+        return;
+      }
+      final jenis = await AppDatabase.instance.getJenisByKategori(kategoriId);
+      if (!mounted) return;
+      setState(() {
+        _jenisList = jenis;
+        _selectedJenisId = newId;
+      });
+      return;
+    }
+
+    setState(() => _selectedJenisId = jenisId);
+  }
+
+  Future<void> _openManageCategories() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ManageCategoriesScreen()),
+    );
+    if (!mounted) return;
+    final kategori = await AppDatabase.instance.getKategoriList();
+    int? katId = _selectedKategoriId;
+    if (katId != null && !kategori.any((k) => k['id_kategori'] == katId)) {
+      katId = null;
+    }
+    List<Map<String, Object?>> jenis = [];
+    int? jenId = _selectedJenisId;
+    if (katId != null) {
+      jenis = await AppDatabase.instance.getJenisByKategori(katId);
+      if (jenId != null && !jenis.any((j) => j['id_jenis'] == jenId)) {
+        jenId = null;
+      }
+    } else {
+      jenId = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _kategoriList = kategori;
+      _selectedKategoriId = katId;
+      _jenisList = jenis;
+      _selectedJenisId = jenId;
+    });
   }
 
   Future<void> _pickDate({required bool isStart}) async {
@@ -306,28 +390,44 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<int>(
+                    key: ValueKey('kat_${_selectedKategoriId}_${_kategoriList.length}'),
                     isExpanded: true,
                     initialValue: _selectedKategoriId,
                     decoration: const InputDecoration(
                       labelText: 'Kategori *',
                       border: OutlineInputBorder(),
                     ),
-                    items: _kategoriList.map((row) {
-                      return DropdownMenuItem<int>(
-                        value: row['id_kategori'] as int,
+                    items: [
+                      ..._kategoriList.map((row) {
+                        return DropdownMenuItem<int>(
+                          value: row['id_kategori'] as int,
+                          child: Text(
+                            row['nama_kategori'] as String,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }),
+                      DropdownMenuItem<int>(
+                        value: _addNewSentinel,
                         child: Text(
-                          row['nama_kategori'] as String,
-                          overflow: TextOverflow.ellipsis,
+                          '+ Tambah baru',
+                          style: TextStyle(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      );
-                    }).toList(),
+                      ),
+                    ],
                     onChanged: _isSaving ? null : _onKategoriChanged,
-                    validator: (val) =>
-                        val == null ? 'Kategori wajib dipilih' : null,
+                    validator: (val) => (val == null || val == _addNewSentinel)
+                        ? 'Kategori wajib dipilih'
+                        : null,
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<int>(
-                    key: ValueKey(_selectedKategoriId),
+                    key: ValueKey(
+                      'jen_${_selectedKategoriId}_${_selectedJenisId}_${_jenisList.length}',
+                    ),
                     isExpanded: true,
                     initialValue: _selectedJenisId,
                     decoration: const InputDecoration(
@@ -340,22 +440,45 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
                           : 'Pilih jenis dokumen',
                       overflow: TextOverflow.ellipsis,
                     ),
-                    items: _jenisList.map((row) {
-                      return DropdownMenuItem<int>(
-                        value: row['id_jenis'] as int,
-                        child: Text(
-                          row['nama_jenis'] as String,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    }).toList(),
+                    items: _selectedKategoriId == null
+                        ? const []
+                        : [
+                            ..._jenisList.map((row) {
+                              return DropdownMenuItem<int>(
+                                value: row['id_jenis'] as int,
+                                child: Text(
+                                  row['nama_jenis'] as String,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            }),
+                            DropdownMenuItem<int>(
+                              value: _addNewSentinel,
+                              child: Text(
+                                '+ Tambah baru',
+                                style: TextStyle(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
                     onChanged: (_isSaving || _selectedKategoriId == null)
                         ? null
-                        : (val) => setState(() => _selectedJenisId = val),
-                    validator: (val) =>
-                        val == null ? 'Jenis dokumen wajib dipilih' : null,
+                        : _onJenisChanged,
+                    validator: (val) => (val == null || val == _addNewSentinel)
+                        ? 'Jenis dokumen wajib dipilih'
+                        : null,
                   ),
-                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _isSaving ? null : _openManageCategories,
+                      icon: const Icon(Icons.tune_outlined, size: 16),
+                      label: const Text('Kelola kategori & jenis'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   DropdownButtonFormField<int>(
                     isExpanded: true,
                     initialValue: _selectedFolderId,

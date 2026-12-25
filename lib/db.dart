@@ -102,6 +102,17 @@ class LampiranStorage {
       await deleteFileIfExists(path);
     }
   }
+
+  static Future<void> clearAllFiles() async {
+    try {
+      final dir = await _lampiranDir();
+      if (await dir.exists()) {
+        await for (final entity in dir.list()) {
+          await entity.delete(recursive: true);
+        }
+      }
+    } catch (_) {}
+  }
 }
 
 class AppDatabase {
@@ -110,7 +121,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _dbName = 'arsip_vital.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 4;
 
   static const Map<String, List<String>> _initialCategories = {
     'Kependudukan': ['KTP', 'Kartu Keluarga', 'Akta Kelahiran', 'Paspor'],
@@ -141,7 +152,70 @@ class AppDatabase {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    final columns = await db.rawQuery('PRAGMA table_info(pengguna)');
+    final names = columns.map((c) => c['name'] as String).toSet();
+
+    if (oldVersion < 2) {
+      if (!names.contains('nama')) {
+        await db.execute(
+          "ALTER TABLE pengguna ADD COLUMN nama TEXT NOT NULL DEFAULT ''",
+        );
+      }
+      if (!names.contains('recovery_code_hash')) {
+        await db.execute(
+          'ALTER TABLE pengguna ADD COLUMN recovery_code_hash TEXT',
+        );
+      }
+    }
+
+    if (oldVersion < 3) {
+      if (!names.contains('pin4_hash')) {
+        await db.execute('ALTER TABLE pengguna ADD COLUMN pin4_hash TEXT');
+      }
+      if (!names.contains('rahasia_gagal')) {
+        await db.execute(
+          'ALTER TABLE pengguna ADD COLUMN rahasia_gagal INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+      if (!names.contains('rahasia_kunci_sampai')) {
+        await db.execute(
+          'ALTER TABLE pengguna ADD COLUMN rahasia_kunci_sampai INTEGER',
+        );
+      }
+      if (!names.contains('sangat_rahasia_gagal')) {
+        await db.execute(
+          'ALTER TABLE pengguna ADD COLUMN sangat_rahasia_gagal INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+      if (!names.contains('sangat_rahasia_kunci_sampai')) {
+        await db.execute(
+          'ALTER TABLE pengguna ADD COLUMN sangat_rahasia_kunci_sampai INTEGER',
+        );
+      }
+    }
+
+    if (oldVersion < 4) {
+      final katCols = await db.rawQuery('PRAGMA table_info(kategori)');
+      final katNames = katCols.map((c) => c['name'] as String).toSet();
+      if (!katNames.contains('is_custom')) {
+        await db.execute(
+          'ALTER TABLE kategori ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+
+      final jenisCols = await db.rawQuery('PRAGMA table_info(jenis_dokumen)');
+      final jenisNames = jenisCols.map((c) => c['name'] as String).toSet();
+      if (!jenisNames.contains('is_custom')) {
+        await db.execute(
+          'ALTER TABLE jenis_dokumen ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -149,7 +223,14 @@ class AppDatabase {
       CREATE TABLE pengguna (
         id_pengguna INTEGER PRIMARY KEY AUTOINCREMENT,
         password_hash TEXT NOT NULL,
-        pin_hash TEXT NOT NULL
+        pin_hash TEXT NOT NULL,
+        nama TEXT NOT NULL DEFAULT '',
+        recovery_code_hash TEXT,
+        pin4_hash TEXT,
+        rahasia_gagal INTEGER NOT NULL DEFAULT 0,
+        rahasia_kunci_sampai INTEGER,
+        sangat_rahasia_gagal INTEGER NOT NULL DEFAULT 0,
+        sangat_rahasia_kunci_sampai INTEGER
       )
     ''');
 
@@ -167,7 +248,8 @@ class AppDatabase {
     await db.execute('''
       CREATE TABLE kategori (
         id_kategori INTEGER PRIMARY KEY AUTOINCREMENT,
-        nama_kategori TEXT NOT NULL UNIQUE
+        nama_kategori TEXT NOT NULL UNIQUE,
+        is_custom INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
@@ -176,6 +258,7 @@ class AppDatabase {
         id_jenis INTEGER PRIMARY KEY AUTOINCREMENT,
         id_kategori INTEGER NOT NULL,
         nama_jenis TEXT NOT NULL,
+        is_custom INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY (id_kategori) REFERENCES kategori(id_kategori) ON DELETE CASCADE,
         UNIQUE (id_kategori, nama_jenis)
       )
@@ -246,14 +329,158 @@ class AppDatabase {
   }
 
   Future<int> insertPengguna({
+    required String nama,
     required String passwordHash,
-    required String pinHash,
+    String pinHash = '',
+    String? pin4Hash,
+    required String recoveryCodeHash,
   }) async {
     final db = await database;
     return db.insert('pengguna', {
+      'nama': nama.trim(),
       'password_hash': passwordHash,
       'pin_hash': pinHash,
+      'pin4_hash': pin4Hash,
+      'recovery_code_hash': recoveryCodeHash,
     });
+  }
+
+  Future<bool> hasPin() async {
+    final pengguna = await getPengguna();
+    final pinHash = pengguna?['pin_hash'] as String?;
+    return pinHash != null && pinHash.isNotEmpty;
+  }
+
+  Future<void> updateNama({
+    required int idPengguna,
+    required String nama,
+  }) async {
+    final db = await database;
+    await db.update(
+      'pengguna',
+      {'nama': nama.trim()},
+      where: 'id_pengguna = ?',
+      whereArgs: [idPengguna],
+    );
+  }
+
+  Future<void> updatePasswordAndRecoveryHash({
+    required int idPengguna,
+    required String passwordHash,
+    required String recoveryCodeHash,
+  }) async {
+    final db = await database;
+    await db.update(
+      'pengguna',
+      {
+        'password_hash': passwordHash,
+        'recovery_code_hash': recoveryCodeHash,
+      },
+      where: 'id_pengguna = ?',
+      whereArgs: [idPengguna],
+    );
+  }
+
+  Future<void> resetAllData() async {
+    final db = await database;
+    final fileRows = await db.query('file_lampiran', columns: ['path_file']);
+    final paths = fileRows
+        .map((r) => r['path_file'] as String?)
+        .whereType<String>()
+        .toList();
+
+    await db.transaction((txn) async {
+      await txn.delete('file_lampiran');
+      await txn.delete('dokumen');
+      await txn.delete('folder');
+      await txn.delete('pengguna');
+    });
+
+    await LampiranStorage.deleteFilesIfExist(paths);
+    await LampiranStorage.clearAllFiles();
+  }
+
+  Future<void> updatePins({
+    required int idPengguna,
+    required String pinHash,
+    required String pin4Hash,
+  }) async {
+    final db = await database;
+    await db.update(
+      'pengguna',
+      {
+        'pin_hash': pinHash,
+        'pin4_hash': pin4Hash,
+        'rahasia_gagal': 0,
+        'rahasia_kunci_sampai': null,
+        'sangat_rahasia_gagal': 0,
+        'sangat_rahasia_kunci_sampai': null,
+      },
+      where: 'id_pengguna = ?',
+      whereArgs: [idPengguna],
+    );
+  }
+
+  Future<({int failedAttempts, int? lockedUntilMs})> recordPinFailure({
+    required int idPengguna,
+    required int level,
+    required int maxAttempts,
+    required Duration lockoutDuration,
+  }) async {
+    final db = await database;
+    final failCol = level == 2 ? 'sangat_rahasia_gagal' : 'rahasia_gagal';
+    final lockCol =
+        level == 2 ? 'sangat_rahasia_kunci_sampai' : 'rahasia_kunci_sampai';
+
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'pengguna',
+        columns: [failCol],
+        where: 'id_pengguna = ?',
+        whereArgs: [idPengguna],
+        limit: 1,
+      );
+      final current = (rows.firstOrNull?[failCol] as int?) ?? 0;
+      final next = current + 1;
+
+      if (next >= maxAttempts) {
+        final lockedUntil =
+            DateTime.now().millisecondsSinceEpoch +
+            lockoutDuration.inMilliseconds;
+        await txn.update(
+          'pengguna',
+          {failCol: 0, lockCol: lockedUntil},
+          where: 'id_pengguna = ?',
+          whereArgs: [idPengguna],
+        );
+        return (failedAttempts: 0, lockedUntilMs: lockedUntil);
+      }
+
+      await txn.update(
+        'pengguna',
+        {failCol: next, lockCol: null},
+        where: 'id_pengguna = ?',
+        whereArgs: [idPengguna],
+      );
+      return (failedAttempts: next, lockedUntilMs: null);
+    });
+  }
+
+  Future<void> resetPinLockout({
+    required int idPengguna,
+    required int level,
+  }) async {
+    final db = await database;
+    final failCol = level == 2 ? 'sangat_rahasia_gagal' : 'rahasia_gagal';
+    final lockCol =
+        level == 2 ? 'sangat_rahasia_kunci_sampai' : 'rahasia_kunci_sampai';
+
+    await db.update(
+      'pengguna',
+      {failCol: 0, lockCol: null},
+      where: 'id_pengguna = ?',
+      whereArgs: [idPengguna],
+    );
   }
 
   Future<void> updatePinHash({
@@ -402,6 +629,125 @@ class AppDatabase {
     return db.query('kategori', orderBy: 'id_kategori ASC');
   }
 
+  Future<List<Map<String, Object?>>> getKategoriWithUsage() async {
+    final db = await database;
+    return db.rawQuery('''
+      SELECT
+        k.id_kategori,
+        k.nama_kategori,
+        k.is_custom,
+        COUNT(d.id_dokumen) AS jumlah_dokumen
+      FROM kategori k
+      LEFT JOIN jenis_dokumen j ON j.id_kategori = k.id_kategori
+      LEFT JOIN dokumen d ON d.id_jenis = j.id_jenis
+      GROUP BY k.id_kategori
+      ORDER BY k.id_kategori ASC
+    ''');
+  }
+
+  Future<int> insertKategori(String rawName) async {
+    final name = rawName.trim();
+    if (name.isEmpty) {
+      throw const FormatException('Nama kategori wajib diisi');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final dup = await txn.rawQuery(
+        'SELECT 1 FROM kategori WHERE LOWER(TRIM(nama_kategori)) = LOWER(?) LIMIT 1',
+        [name],
+      );
+      if (dup.isNotEmpty) {
+        throw const FormatException('Kategori sudah ada');
+      }
+      return txn.insert('kategori', {
+        'nama_kategori': name,
+        'is_custom': 1,
+      });
+    });
+  }
+
+  Future<void> updateKategori({
+    required int idKategori,
+    required String rawName,
+  }) async {
+    final name = rawName.trim();
+    if (name.isEmpty) {
+      throw const FormatException('Nama kategori wajib diisi');
+    }
+
+    final db = await database;
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'kategori',
+        where: 'id_kategori = ?',
+        whereArgs: [idKategori],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw const FormatException('Kategori tidak ditemukan');
+      }
+      if ((existing.first['is_custom'] as int?) != 1) {
+        throw const FormatException('Kategori bawaan tidak dapat diubah');
+      }
+
+      final dup = await txn.rawQuery(
+        'SELECT 1 FROM kategori WHERE LOWER(TRIM(nama_kategori)) = LOWER(?) AND id_kategori != ? LIMIT 1',
+        [name, idKategori],
+      );
+      if (dup.isNotEmpty) {
+        throw const FormatException('Kategori sudah ada');
+      }
+
+      await txn.update(
+        'kategori',
+        {'nama_kategori': name},
+        where: 'id_kategori = ?',
+        whereArgs: [idKategori],
+      );
+    });
+  }
+
+  Future<void> deleteKategori(int idKategori) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'kategori',
+        where: 'id_kategori = ?',
+        whereArgs: [idKategori],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw const FormatException('Kategori tidak ditemukan');
+      }
+      if ((existing.first['is_custom'] as int?) != 1) {
+        throw const FormatException('Kategori bawaan tidak dapat dihapus');
+      }
+
+      final usage = await txn.rawQuery(
+        '''
+        SELECT COUNT(*) AS total
+        FROM dokumen d
+        INNER JOIN jenis_dokumen j ON j.id_jenis = d.id_jenis
+        WHERE j.id_kategori = ?
+        ''',
+        [idKategori],
+      );
+      final count = Sqflite.firstIntValue(usage) ?? 0;
+      if (count > 0) {
+        throw const FormatException(
+          'Kategori masih dipakai oleh dokumen dan tidak dapat dihapus',
+        );
+      }
+
+      await txn.delete(
+        'kategori',
+        where: 'id_kategori = ?',
+        whereArgs: [idKategori],
+      );
+    });
+  }
+
   Future<List<Map<String, Object?>>> getJenisByKategori(int idKategori) async {
     final db = await database;
     return db.query(
@@ -410,6 +756,133 @@ class AppDatabase {
       whereArgs: [idKategori],
       orderBy: 'id_jenis ASC',
     );
+  }
+
+  Future<List<Map<String, Object?>>> getJenisByKategoriWithUsage(
+    int idKategori,
+  ) async {
+    final db = await database;
+    return db.rawQuery(
+      '''
+      SELECT
+        j.id_jenis,
+        j.id_kategori,
+        j.nama_jenis,
+        j.is_custom,
+        COUNT(d.id_dokumen) AS jumlah_dokumen
+      FROM jenis_dokumen j
+      LEFT JOIN dokumen d ON d.id_jenis = j.id_jenis
+      WHERE j.id_kategori = ?
+      GROUP BY j.id_jenis
+      ORDER BY j.id_jenis ASC
+      ''',
+      [idKategori],
+    );
+  }
+
+  Future<int> insertJenisDokumen({
+    required int idKategori,
+    required String rawName,
+  }) async {
+    final name = rawName.trim();
+    if (name.isEmpty) {
+      throw const FormatException('Nama jenis dokumen wajib diisi');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final dup = await txn.rawQuery(
+        'SELECT 1 FROM jenis_dokumen WHERE id_kategori = ? AND LOWER(TRIM(nama_jenis)) = LOWER(?) LIMIT 1',
+        [idKategori, name],
+      );
+      if (dup.isNotEmpty) {
+        throw const FormatException('Jenis dokumen sudah ada di kategori ini');
+      }
+      return txn.insert('jenis_dokumen', {
+        'id_kategori': idKategori,
+        'nama_jenis': name,
+        'is_custom': 1,
+      });
+    });
+  }
+
+  Future<void> updateJenisDokumen({
+    required int idJenis,
+    required String rawName,
+  }) async {
+    final name = rawName.trim();
+    if (name.isEmpty) {
+      throw const FormatException('Nama jenis dokumen wajib diisi');
+    }
+
+    final db = await database;
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'jenis_dokumen',
+        where: 'id_jenis = ?',
+        whereArgs: [idJenis],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw const FormatException('Jenis dokumen tidak ditemukan');
+      }
+      if ((existing.first['is_custom'] as int?) != 1) {
+        throw const FormatException('Jenis dokumen bawaan tidak dapat diubah');
+      }
+
+      final idKategori = existing.first['id_kategori'] as int;
+      final dup = await txn.rawQuery(
+        'SELECT 1 FROM jenis_dokumen WHERE id_kategori = ? AND LOWER(TRIM(nama_jenis)) = LOWER(?) AND id_jenis != ? LIMIT 1',
+        [idKategori, name, idJenis],
+      );
+      if (dup.isNotEmpty) {
+        throw const FormatException('Jenis dokumen sudah ada di kategori ini');
+      }
+
+      await txn.update(
+        'jenis_dokumen',
+        {'nama_jenis': name},
+        where: 'id_jenis = ?',
+        whereArgs: [idJenis],
+      );
+    });
+  }
+
+  Future<void> deleteJenisDokumen(int idJenis) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'jenis_dokumen',
+        where: 'id_jenis = ?',
+        whereArgs: [idJenis],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw const FormatException('Jenis dokumen tidak ditemukan');
+      }
+      if ((existing.first['is_custom'] as int?) != 1) {
+        throw const FormatException(
+          'Jenis dokumen bawaan tidak dapat dihapus',
+        );
+      }
+
+      final usage = await txn.rawQuery(
+        'SELECT COUNT(*) AS total FROM dokumen WHERE id_jenis = ?',
+        [idJenis],
+      );
+      final count = Sqflite.firstIntValue(usage) ?? 0;
+      if (count > 0) {
+        throw const FormatException(
+          'Jenis dokumen masih dipakai oleh dokumen dan tidak dapat dihapus',
+        );
+      }
+
+      await txn.delete(
+        'jenis_dokumen',
+        where: 'id_jenis = ?',
+        whereArgs: [idJenis],
+      );
+    });
   }
 
   // --- Dokumen ---
@@ -616,17 +1089,26 @@ class AppDatabase {
         d.id_dokumen,
         d.nama_dokumen,
         j.nama_jenis,
+        k.nama_kategori,
+        fl.nama_file,
         f.id_folder,
         f.nama_folder,
         f.level_kerahasiaan
       FROM dokumen d
       INNER JOIN folder f ON f.id_folder = d.id_folder
       INNER JOIN jenis_dokumen j ON j.id_jenis = d.id_jenis
-      WHERE LOWER(d.nama_dokumen) LIKE ?
-         OR LOWER(j.nama_jenis) LIKE ?
+      INNER JOIN kategori k ON k.id_kategori = j.id_kategori
+      LEFT JOIN file_lampiran fl ON fl.id_dokumen = d.id_dokumen
+      WHERE f.level_kerahasiaan = 0
+        AND (
+          LOWER(d.nama_dokumen) LIKE ?
+          OR LOWER(COALESCE(fl.nama_file, '')) LIKE ?
+          OR LOWER(j.nama_jenis) LIKE ?
+          OR LOWER(k.nama_kategori) LIKE ?
+        )
       ORDER BY LOWER(d.nama_dokumen) ASC
       ''',
-      [pattern, pattern],
+      [pattern, pattern, pattern, pattern],
     );
   }
 }

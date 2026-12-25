@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../db.dart';
@@ -17,14 +18,31 @@ class DocumentDetailScreen extends StatefulWidget {
   State<DocumentDetailScreen> createState() => _DocumentDetailScreenState();
 }
 
-class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
+class _DocumentDetailScreenState extends State<DocumentDetailScreen>
+    with WidgetsBindingObserver {
   bool _loading = true;
   Map<String, Object?>? _doc;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadData();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused &&
+        (_doc?['level_kerahasiaan'] as int?) == 2 &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   Future<void> _loadData() async {
@@ -226,23 +244,67 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
     }
   }
 
-  void _openFullscreenImage(String path, String title) {
+  Future<void> _downloadImageToGallery(String path) async {
+    final file = File(path);
+    if (!await file.exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('File foto tidak ditemukan.')),
+      );
+      return;
+    }
+    if (!mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Download ke Galeri?'),
+        content: const Text(
+          'Salinan foto yang disimpan ke galeri tidak lagi terlindungi oleh kunci atau PIN Arsip Vital. Lanjutkan?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Download'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await Gal.putImage(path);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Foto berhasil disimpan ke galeri.')),
+      );
+    } on GalException catch (e) {
+      if (!mounted) return;
+      final message = e.type == GalExceptionType.permissionDenied
+          ? 'Izin akses galeri ditolak.'
+          : 'Gagal menyimpan foto ke galeri.';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gagal menyimpan foto ke galeri.')),
+      );
+    }
+  }
+
+  void _openFullscreenImage(String path, String title, int level) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: Text(title),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              minScale: 1,
-              maxScale: 5,
-              child: Image.file(File(path)),
-            ),
-          ),
+        builder: (_) => _FullscreenImageScreen(
+          path: path,
+          title: title,
+          lockOnPause: level == 2,
         ),
       ),
     );
@@ -353,10 +415,32 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
                           ),
                         ),
                       ),
-                      TextButton.icon(
-                        onPressed: () => _openFullscreenImage(pathFile, namaDokumen),
-                        icon: const Icon(Icons.fullscreen),
-                        label: const Text('Layar Penuh (Zoom)'),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          children: [
+                            TextButton.icon(
+                              onPressed: () => _openFullscreenImage(
+                                pathFile,
+                                namaDokumen,
+                                level,
+                              ),
+                              icon: const Icon(Icons.fullscreen),
+                              label: const Text('Layar Penuh (Zoom)'),
+                            ),
+                            TextButton.icon(
+                              onPressed: () =>
+                                  _downloadImageToGallery(pathFile),
+                              icon: const Icon(Icons.download_outlined),
+                              label: const Text('Download ke Galeri'),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -452,6 +536,68 @@ class _MetaRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FullscreenImageScreen extends StatefulWidget {
+  const _FullscreenImageScreen({
+    required this.path,
+    required this.title,
+    required this.lockOnPause,
+  });
+
+  final String path;
+  final String title;
+  final bool lockOnPause;
+
+  @override
+  State<_FullscreenImageScreen> createState() => _FullscreenImageScreenState();
+}
+
+class _FullscreenImageScreenState extends State<_FullscreenImageScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.lockOnPause) {
+      WidgetsBinding.instance.addObserver(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.lockOnPause) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused &&
+        widget.lockOnPause &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(widget.title),
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          minScale: 1,
+          maxScale: 5,
+          child: Image.file(File(widget.path)),
+        ),
       ),
     );
   }

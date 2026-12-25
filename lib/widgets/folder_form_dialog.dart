@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../db.dart';
 import 'level_style.dart';
+import 'pin_dialog.dart';
 
 Future<bool> showFolderFormDialog(
   BuildContext context, {
@@ -55,6 +56,19 @@ class _FolderFormDialogState extends State<_FolderFormDialog> {
 
     setState(() => _isSaving = true);
     try {
+      if (isSecretLevel(_level)) {
+        final hasPin = await AppDatabase.instance.hasPin();
+        if (!mounted) return;
+        if (!hasPin) {
+          final created = await showCreatePinDialog(context);
+          if (!mounted) return;
+          if (!created) {
+            setState(() => _isSaving = false);
+            return;
+          }
+        }
+      }
+
       if (_isEdit) {
         await AppDatabase.instance.updateFolder(
           idFolder: widget.existingFolder!['id_folder'] as int,

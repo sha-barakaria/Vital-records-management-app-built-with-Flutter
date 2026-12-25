@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 final Random _secureRandom = Random.secure();
 final RegExp _pinRegex = RegExp(r'^\d{6}$');
+final RegExp _pin4Regex = RegExp(r'^\d{4}$');
 
 String _generateSalt({int lengthBytes = 16}) {
   final bytes = List<int>.generate(
@@ -63,3 +64,49 @@ String? validatePin(String? value) {
   }
   return null;
 }
+
+String? validatePin4(String? value) {
+  if (value == null || value.isEmpty) {
+    return 'PIN wajib diisi';
+  }
+  if (!_pin4Regex.hasMatch(value)) {
+    return 'PIN harus 4 digit angka';
+  }
+  return null;
+}
+
+String pin4FromPin6(String pin6) {
+  return pin6.substring(0, 4);
+}
+
+const String _recoveryAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+String generateRecoveryCode({int groups = 4, int groupLength = 4}) {
+  final parts = List<String>.generate(groups, (_) {
+    final chars = List<String>.generate(
+      groupLength,
+      (_) => _recoveryAlphabet[_secureRandom.nextInt(_recoveryAlphabet.length)],
+    );
+    return chars.join();
+  });
+  return parts.join('-');
+}
+
+String normalizeRecoveryCode(String value) {
+  return value.trim().toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
+}
+
+String? validateNama(String? value) {
+  if (value == null || value.trim().isEmpty) {
+    return 'Nama wajib diisi';
+  }
+  return null;
+}
+
+String? validateRecoveryCode(String? value) {
+  if (value == null || normalizeRecoveryCode(value).isEmpty) {
+    return 'Kode pemulihan wajib diisi';
+  }
+  return null;
+}
+

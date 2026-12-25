@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../auth.dart';
 import '../db.dart';
+import 'forgot_password_screen.dart';
 
 class LockScreen extends StatefulWidget {
-  const LockScreen({super.key, required this.onUnlocked});
+  const LockScreen({
+    super.key,
+    required this.onUnlocked,
+    required this.onDataReset,
+  });
 
   final VoidCallback onUnlocked;
+  final VoidCallback onDataReset;
 
   @override
   State<LockScreen> createState() => _LockScreenState();
@@ -18,6 +24,23 @@ class _LockScreenState extends State<LockScreen> {
   bool _hidePassword = true;
   bool _isChecking = false;
   String? _errorText;
+  String _nama = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNama();
+  }
+
+  Future<void> _loadNama() async {
+    try {
+      final pengguna = await AppDatabase.instance.getPengguna();
+      if (!mounted) return;
+      setState(() {
+        _nama = (pengguna?['nama'] as String?)?.trim() ?? '';
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -61,9 +84,28 @@ class _LockScreenState extends State<LockScreen> {
     }
   }
 
+  Future<void> _openForgotPassword() async {
+    final result = await Navigator.of(context).push<ForgotPasswordResult>(
+      MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+    );
+    if (!mounted) return;
+    if (result == ForgotPasswordResult.dataReset) {
+      widget.onDataReset();
+    } else if (result == ForgotPasswordResult.passwordReset) {
+      _passwordController.clear();
+      setState(() => _errorText = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Password dan kode pemulihan berhasil diperbarui.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final greeting = _nama.isNotEmpty ? 'Halo, $_nama' : 'Arsip Vital';
 
     return Scaffold(
       body: SafeArea(
@@ -82,7 +124,7 @@ class _LockScreenState extends State<LockScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Arsip Vital',
+                  greeting,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.bold,
@@ -135,6 +177,11 @@ class _LockScreenState extends State<LockScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Text('Masuk'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _isChecking ? null : _openForgotPassword,
+                  child: const Text('Lupa sandi?'),
                 ),
               ],
             ),

@@ -16,7 +16,8 @@ class FolderDetailScreen extends StatefulWidget {
   State<FolderDetailScreen> createState() => _FolderDetailScreenState();
 }
 
-class _FolderDetailScreenState extends State<FolderDetailScreen> {
+class _FolderDetailScreenState extends State<FolderDetailScreen>
+    with WidgetsBindingObserver {
   bool _loading = true;
   Map<String, Object?>? _folder;
   List<Map<String, Object?>> _documents = [];
@@ -24,7 +25,23 @@ class _FolderDetailScreenState extends State<FolderDetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadData();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused &&
+        (_folder?['level_kerahasiaan'] as int?) == 2 &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   Future<void> _loadData() async {
